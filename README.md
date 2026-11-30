@@ -1,0 +1,24 @@
+# Plutchik Duygu Çarkı – Çizim Tabanlı Veri Toplama
+
+## Çalıştırma
+Backend:  `cd backend && pip install -r requirements.txt && JWT_SECRET=... RESEARCHER_PASS=... uvicorn app.main:app --reload`
+Frontend: `cd frontend && npm i && npm run dev`  (API adresi: `VITE_API=http://host:8000/api`)
+Üretimde `DATABASE_URL=postgresql+psycopg://...` kullanın.
+
+## Akış
+1. Giriş: 4 haneli no + zorunlu onay -> JWT.
+2. Çizim (30-180 sn, sunucu da doğrular) -> `POST /api/entries` -> OpenCV metrikleri hesaplanıp kaydedilir.
+3. 8 duygu x 1-9 puan -> `POST /api/entries/{id}/emotions`. 10. gün tamamlanınca model arka planda eğitilir.
+4. Sonrasında `POST /api/predict` ile yalnızca çizimden tahmin.
+5. Araştırmacı: `/api/researcher/*` (ilerleme, filtreli kayıt, çizim, CSV/XLSX, manuel eğitim).
+
+## Plutchik renk eşlemesi (vision.py, HSV eşikleri pilot veriyle kalibre edin)
+sarı=Neşe, açık yeşil=Güven, koyu yeşil=Korku, açık mavi=Şaşkınlık, mavi=Üzüntü, mor=İğrenme, kırmızı=Öfke, turuncu=Beklenti; siyah/gri nötr.
+
+## Bilimsel / etik notlar
+- Model, katılımcılar arası (GroupKFold) çapraz doğrulamayla raporlanır; panelde gösterilen tahminler out-of-fold'dur.
+- Az katılımcıyla model zayıf kalır; MAE'yi (`/researcher/train` çıktısı) mutlaka raporlayın.
+- Okul öğrencileri reşit değilse veli onayı ve etik kurul izni gerekir; 4 haneli no bir takma kimliktir, eşleştirme tablosunu sistem dışında tutun. Yüklenen çizimleri şifreli diskte saklayın.
+
+## Katılımcıların kendi telefonundan kullanımı
+Uygulama tek adresten yayınlanır (arayüz + API). Dockerfile'ı Render/Railway gibi bir barındırmaya verin; çıkan https adresini katılımcılara gönderin.
