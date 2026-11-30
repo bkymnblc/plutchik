@@ -195,8 +195,8 @@ function Panel() {
     <div className="wrap wide"><h1>Araştırmacı Paneli</h1>
       <button className="btn sm" onClick={() => download("csv")}>CSV indir</button>
       <button className="btn sm" onClick={() => download("xlsx")}>Excel indir</button>
-      <button className="btn sm alt" onClick={async () => { setMsg(JSON.stringify(await api("/researcher/train", { method: "POST" }))); load(); }}>Modeli eğit</button>
-      {msg && <p className="mute">{msg}</p>}
+      <button className="btn sm alt" onClick={async () => { setMsg("Eğitiliyor…"); try { setMsg((await api("/researcher/train", { method: "POST" })).message); await load(); } catch (e) { setMsg(e.message); } }}>Modelleri eğit</button>
+      {msg && <p className="mute" style={{ whiteSpace: "pre-line" }}>{msg}</p>}
       <h3>İlerleme</h3>
       <div className="scroll"><table><thead><tr><th>Kod</th><th>Sınıf</th><th>Yaş</th><th>Gün</th><th>İlerleme</th></tr></thead><tbody>
         {prog.map((p) => <tr key={p.school_no}><td>{p.school_no}</td><td>{p.grade}</td><td>{p.age}</td><td>{p.completed_days}/20</td>

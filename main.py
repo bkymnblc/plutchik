@@ -4,6 +4,7 @@ import jwt, pandas as pd
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form, Header, Query, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, StreamingResponse
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from . import vision, ml
@@ -71,8 +72,9 @@ async def create_entry(drawing: UploadFile = File(...), duration_sec: int = Form
     except Exception: raise HTTPException(422, "Çizim okunamadı")
     pred = None
     if st["phase"] == "feedback":   # 11-20. gün: yapay zekâ tahmini
-        if not ml.ensure_model(): raise HTTPException(409, "Model henüz hazır değil, biraz sonra tekrar dene")
-        pred, ver = ml.predict(m, duration_sec)
+        model = await run_in_threadpool(ml.ensure_model, p.student_no)   # bu kişinin kendi modeli
+        if not model: raise HTTPException(409, "Model henüz hazır değil, biraz sonra tekrar dene")
+        pred, ver = ml.predict(model, m, duration_sec)
     for old in [e for e in p.entries if not e.completed]: db.delete(old)   # yarım kalan kayıt
     db.flush()
     e = DailyEntry(participant_id=p.id, day_no=st["next_day"], duration_sec=duration_sec)
@@ -94,7 +96,7 @@ def save_emotions(eid: int, s: Scores, bg: BackgroundTasks, sub=Depends(auth("pa
     if not e or e.participant_id != p.id or e.completed or e.day_no > COLLECT_DAYS: raise HTTPException(404, "Kayıt bulunamadı")
     e.scores = EmotionScore(**s.model_dump()); e.completed = True; db.commit()
     db.refresh(p); st = status(db, p)
-    if e.day_no == COLLECT_DAYS: bg.add_task(ml.train_and_store)   # 10. gün bitti -> modeli eğit
+    if e.day_no == COLLECT_DAYS: bg.add_task(ml.train_and_store, p.student_no)   # 10. gün bitti -> kişinin modelini eğit
     return st
 
 class Feedback(BaseModel):
