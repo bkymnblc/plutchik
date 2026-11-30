@@ -1,6 +1,6 @@
 """İlişkisel şema: Participant 1-N DailyEntry; DailyEntry 1-1 DrawingMetric, 1-1 EmotionScore, 1-N AIPrediction."""
-import os, datetime as dt
-from sqlalchemy import create_engine, inspect, ForeignKey, SmallInteger, Float, String, JSON, LargeBinary, UniqueConstraint, CheckConstraint
+import os, re, datetime as dt
+from sqlalchemy import create_engine, inspect, text, ForeignKey, SmallInteger, Float, String, JSON, LargeBinary, UniqueConstraint, CheckConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker, deferred
 
 COLLECT_DAYS, TOTAL_DAYS = 10, 20   # 1-10: veri toplama, 11-20: yapay zekâ tahmini + geri bildirim
@@ -17,9 +17,12 @@ class Base(DeclarativeBase): pass
 class Participant(Base):
     __tablename__ = "participants"
     id: Mapped[int] = mapped_column(primary_key=True)
-    school_no: Mapped[str] = mapped_column(String(4), unique=True, index=True)
+    school_no: Mapped[str] = mapped_column(String(5), unique=True, index=True)  # katılımcı kodu: 4 rakam + a/b/c (örn. 1453a)
+    student_no: Mapped[str] = mapped_column(String(4), index=True)             # kodun 4 haneli okul numarası kısmı
+    slot: Mapped[str] = mapped_column(String(1))                               # kodun harfi: a, b veya c (günde 3 ölçüm)
+    age: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     grade: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)  # sınıf: 9-12
-    __table_args__ = (CheckConstraint("grade BETWEEN 9 AND 12"),)
+    __table_args__ = (CheckConstraint("grade BETWEEN 9 AND 12"), CheckConstraint("slot IN ('a','b','c')"))
     consent_at: Mapped[dt.datetime]
     created_at: Mapped[dt.datetime] = mapped_column(default=now)
     entries: Mapped[list["DailyEntry"]] = relationship(back_populates="participant")
@@ -61,7 +64,7 @@ class EmotionScore(Base):
     disgust: Mapped[int] = mapped_column(SmallInteger)
     anger: Mapped[int] = mapped_column(SmallInteger)
     anticipation: Mapped[int] = mapped_column(SmallInteger)
-    __table_args__ = tuple(CheckConstraint(f"{k} BETWEEN 1 AND 9") for k in EMOTIONS)
+    __table_args__ = tuple(CheckConstraint(f"{k} BETWEEN 0 AND 10") for k in EMOTIONS)
 
 class AIPrediction(Base):
     __tablename__ = "ai_predictions"
@@ -87,6 +90,13 @@ class EmotionFeedback(Base):   # 11-20. gün: katılımcının yapay zekâ tahmi
 
 def init_db():
     insp = inspect(engine)
-    if insp.has_table("participants") and "grade" not in [c["name"] for c in insp.get_columns("participants")]:
-        Base.metadata.drop_all(engine)   # eski (10 günlük) şema: bir kereliğine sıfırlanır
+    if insp.has_table("participants"):
+        if "age" not in [c["name"] for c in insp.get_columns("participants")]:
+            Base.metadata.drop_all(engine)   # çok eski şema: sıfırlanır
+        elif engine.dialect.name == "postgresql":   # eski kısıtlamaları (yaş 10-30, duygu 1-9) kaldır; veri silinmez
+            old = {"participants": r"\bage\b", "emotion_scores": r"<= 9\b"}
+            for tbl, pat in old.items():
+                for ck in insp.get_check_constraints(tbl):
+                    if ck.get("name") and re.search(pat, ck.get("sqltext") or ""):
+                        with engine.begin() as c: c.execute(text(f'ALTER TABLE {tbl} DROP CONSTRAINT "{ck["name"]}"'))
     Base.metadata.create_all(engine)

@@ -40,18 +40,21 @@ def me(db, sub): return db.scalar(select(Participant).where(Participant.school_n
 
 # ---------- Katılımcı ----------
 class PLogin(BaseModel):
-    school_no: str = Field(pattern=r"^\d{4}$")
+    school_no: str = Field(pattern=r"^\d{4}[abcABC]$")   # 4 rakam + a/b/c
     grade: int = Field(ge=9, le=12)
+    age: int = Field(ge=0, le=999)   # sınır yok (yalnızca rakam)
     consent: bool
 
 @app.post("/api/participant/login")
 def p_login(b: PLogin, db=Depends(get_db)):
     if not b.consent: raise HTTPException(400, "Gizlilik onayı zorunludur")
-    p = me(db, b.school_no)
+    code = b.school_no.lower()
+    p = me(db, code)
     if not p:
-        p = Participant(school_no=b.school_no, grade=b.grade, consent_at=now()); db.add(p); db.commit()
-    elif p.grade is None:
-        p.grade = b.grade; db.commit()
+        p = Participant(school_no=code, student_no=code[:4], slot=code[4], grade=b.grade, age=b.age, consent_at=now())
+        db.add(p); db.commit()
+    elif p.grade is None or p.age is None:
+        p.grade = p.grade or b.grade; p.age = p.age or b.age; db.commit()
     return {"token": token(p.school_no, "participant"), **status(db, p)}
 
 @app.get("/api/participant/status")
@@ -80,10 +83,10 @@ async def create_entry(drawing: UploadFile = File(...), duration_sec: int = Form
     db.commit()
     return {"entry_id": e.id, "day_no": e.day_no, "phase": st["phase"], "predicted": pred}   # 1-10. günde metrik/tahmin gösterilmez
 
-class Scores(BaseModel):
-    joy: int = Field(ge=1, le=9); trust: int = Field(ge=1, le=9); fear: int = Field(ge=1, le=9)
-    surprise: int = Field(ge=1, le=9); sadness: int = Field(ge=1, le=9); disgust: int = Field(ge=1, le=9)
-    anger: int = Field(ge=1, le=9); anticipation: int = Field(ge=1, le=9)
+class Scores(BaseModel):   # 0-10
+    joy: int = Field(ge=0, le=10); trust: int = Field(ge=0, le=10); fear: int = Field(ge=0, le=10)
+    surprise: int = Field(ge=0, le=10); sadness: int = Field(ge=0, le=10); disgust: int = Field(ge=0, le=10)
+    anger: int = Field(ge=0, le=10); anticipation: int = Field(ge=0, le=10)
 
 @app.post("/api/entries/{eid}/emotions")
 def save_emotions(eid: int, s: Scores, bg: BackgroundTasks, sub=Depends(auth("participant")), db=Depends(get_db)):
@@ -116,9 +119,10 @@ def r_login(b: RLogin):
     if not ok: raise HTTPException(401, "Kullanıcı adı veya şifre hatalı")
     return {"token": token("researcher", "researcher")}
 
-def rows(db, school_no=None, day=None, min_fill=None, max_fill=None, grade=None, phase=None):
+def rows(db, school_no=None, day=None, min_fill=None, max_fill=None, grade=None, phase=None, slot=None):
     q = select(DailyEntry, Participant).join(Participant).where(DailyEntry.completed == True)
-    if school_no: q = q.where(Participant.school_no == school_no)
+    if school_no: q = q.where(Participant.school_no.startswith(school_no.lower(), autoescape=True))   # 1453 yazınca a/b/c hepsi
+    if slot: q = q.where(Participant.slot == slot.lower())
     if day: q = q.where(DailyEntry.day_no == day)
     if grade: q = q.where(Participant.grade == grade)
     if phase == "collect": q = q.where(DailyEntry.day_no <= COLLECT_DAYS)
@@ -129,7 +133,7 @@ def rows(db, school_no=None, day=None, min_fill=None, max_fill=None, grade=None,
         pr = e.predictions[-1] if e.predictions else None
         fill = m.fill_ratio * 100
         if (min_fill is not None and fill < min_fill) or (max_fill is not None and fill > max_fill): continue
-        r = {"entry_id": e.id, "school_no": p.school_no, "grade": p.grade, "day": e.day_no,
+        r = {"entry_id": e.id, "school_no": p.school_no, "student_no": p.student_no, "slot": p.slot, "grade": p.grade, "age": p.age, "day": e.day_no,
              "phase": "collect" if e.day_no <= COLLECT_DAYS else "feedback", "duration_sec": e.duration_sec,
              "date": e.created_at.isoformat(timespec="seconds"), "fill_pct": round(fill, 1), "empty_pct": round(m.empty_ratio * 100, 1),
              "dominant_colors": ", ".join(f"{d['color']}" + (f"→{d['emotion']}" if d["emotion"] else "") for d in m.dominant_colors),
@@ -144,13 +148,13 @@ def rows(db, school_no=None, day=None, min_fill=None, max_fill=None, grade=None,
 @app.get("/api/researcher/progress")
 def progress(sub=Depends(auth("researcher")), db=Depends(get_db)):
     ps = db.scalars(select(Participant).order_by(Participant.school_no)).all()
-    return [{"school_no": p.school_no, "grade": p.grade, "completed_days": (n := sum(e.completed for e in p.entries)),
+    return [{"school_no": p.school_no, "grade": p.grade, "age": p.age, "completed_days": (n := sum(e.completed for e in p.entries)),
              "progress_pct": n * 100 // TOTAL_DAYS} for p in ps]
 
 @app.get("/api/researcher/entries")
 def entries(school_no: str = None, day: int = None, min_fill: float = None, max_fill: float = None,
-            grade: int = None, phase: str = None, sub=Depends(auth("researcher")), db=Depends(get_db)):
-    return rows(db, school_no, day, min_fill, max_fill, grade, phase)
+            grade: int = None, phase: str = None, slot: str = None, sub=Depends(auth("researcher")), db=Depends(get_db)):
+    return rows(db, school_no, day, min_fill, max_fill, grade, phase, slot)
 
 @app.get("/api/researcher/drawing/{eid}")
 def drawing(eid: int, sub=Depends(auth("researcher")), db=Depends(get_db)):

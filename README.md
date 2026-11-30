@@ -29,3 +29,11 @@ Uygulama tek adresten yayınlanır (arayüz + API). Dockerfile'ı Render/Railway
 - Gün 11-20 (geri bildirim): çizim -> yapay zekâ 8 duyguyu tahmin eder -> katılımcı her duygu için tahmini değerlendirir (-2..+2) ve genel doğruluğu 1-9 puanlar.
 - 20. gün sonunda katılımcının verisi tamamlanmış sayılır.
 - Eski (10 günlük) şemayla çalışan veritabanı ilk açılışta bir kereliğine sıfırlanır.
+
+## Katılımcı kodu
+Kod = 4 rakam + `a`, `b` veya `c` (örn. `1453a`). Harf, günün üç ölçümünden birini belirtir; her kodun kendi 20 günlük süreci vardır, günde bir kayıt yapılır.
+Dışa aktarmada `school_no` tam kodu, `student_no` 4 haneli numarayı, `slot` harfi verir. Girişte sınıf (9-12) ve yaş (10-30, yalnızca rakam) istenir.
+Eski şemayla çalışan veritabanı ilk açılışta bir kereliğine sıfırlanır.
+
+## Güncelleme
+Yaş için sınır yok (yalnızca rakam). 8 duygu 0-10 arası puanlanır (0 = hiç, 10 = çok yoğun); yapay zekâ tahmini de 0-10'dur. Geri bildirimdeki genel doğruluk puanı 1-9 kalır.

@@ -50,23 +50,36 @@ export default function App() {
   return <Panel />;
 }
 
+const cleanCode = (v) => {   // 4 rakam + a/b/c
+  let out = "";
+  for (const ch of v.toLowerCase()) {
+    if (out.length < 4 && /\d/.test(ch)) out += ch;
+    else if (out.length === 4 && /[abc]/.test(ch)) { out += ch; break; }
+  }
+  return out;
+};
+
 function ParticipantLogin({ onOk, back }) {
-  const [no, setNo] = useState(""); const [grade, setGrade] = useState(0); const [ok, setOk] = useState(false); const [err, setErr] = useState("");
-  const valid = /^\d{4}$/.test(no) && ok && grade > 0;
+  const [no, setNo] = useState(""); const [grade, setGrade] = useState(0); const [age, setAge] = useState("");
+  const [ok, setOk] = useState(false); const [err, setErr] = useState("");
+  const valid = /^\d{4}[abc]$/.test(no) && ok && grade > 0 && age !== "";
   const submit = async () => {
-    try { const r = await api("/participant/login", { json: { school_no: no, grade, consent: ok } }); setToken(r.token); onOk(r); }
+    try { const r = await api("/participant/login", { json: { school_no: no, grade, age: +age, consent: ok } }); setToken(r.token); onOk(r); }
     catch (e) { setErr(e.message); }
   };
   return (
     <div className="wrap"><h1>Katılımcı Girişi</h1>
-      <label htmlFor="no">4 haneli okul numaran</label>
-      <input id="no" className="code" type="text" inputMode="numeric" maxLength={4} value={no} placeholder="1453"
-        onChange={(e) => setNo(e.target.value.replace(/\D/g, ""))} />
+      <label htmlFor="no">Katılımcı kodun (4 rakam + a, b veya c)</label>
+      <input id="no" className="code" type="text" inputMode="text" autoCapitalize="none" autoCorrect="off" maxLength={5}
+        value={no} placeholder="1453a" onChange={(e) => setNo(cleanCode(e.target.value))} />
       <label className="check"><input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} />
         Kişisel verilerin ve çizimlerin bilimsel araştırma kapsamında gizlilikle işleneceğini kabul ediyorum</label>
       <label>Sınıfın</label>
       <div className="scale four">{[9, 10, 11, 12].map((g) =>
         <button key={g} className={grade === g ? "on" : ""} onClick={() => setGrade(g)}>{g}. sınıf</button>)}</div>
+      <label htmlFor="age" style={{ display: "block", marginTop: 14 }}>Yaşın</label>
+      <input id="age" type="text" inputMode="numeric" maxLength={3} value={age} placeholder="16"
+        onChange={(e) => setAge(e.target.value.replace(/\D/g, ""))} />
       {err && <p className="err">{err}</p>}
       <button className="btn" disabled={!valid} onClick={submit}>Giriş yap</button>
       <button className="btn alt" onClick={back}>Geri</button></div>);
@@ -121,13 +134,13 @@ function DrawScreen({ title, onDone }) {
 
 function Emotions({ id, onDone }) {
   const [v, setV] = useState({}); const [err, setErr] = useState("");
-  const ready = EMO.every(([k]) => v[k]);
+  const ready = EMO.every(([k]) => v[k] !== undefined);
   return (
     <div className="wrap"><h1>Şu an ne kadar hissediyorsun?</h1>
-      <p className="mute">1 = hiç, 9 = çok yoğun</p>
+      <p className="mute">0 = hiç, 10 = çok yoğun</p>
       {EMO.map(([k, l]) => (
         <div className="emo" key={k}><div><span className="dot" style={{ background: HEX[k] }} />{l}</div>
-          <div className="scale">{[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) =>
+          <div className="scale eleven">{[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) =>
             <button key={n} className={v[k] === n ? "on" : ""} onClick={() => setV({ ...v, [k]: n })}>{n}</button>)}</div></div>))}
       {err && <p className="err">{err}</p>}
       <button className="btn" disabled={!ready} onClick={async () => {
@@ -143,7 +156,7 @@ function Feedback({ id, pred, onDone }) {
       <p className="mute">Çizimine bakarak şu an böyle hissettiğini tahmin etti. Her duygu için tahmin sence nasıl?</p>
       <p className="mute">−− çok düşük, − biraz düşük, ✓ doğru, + biraz yüksek, ++ çok yüksek</p>
       {EMO.map(([k, l]) => (
-        <div className="emo" key={k}><div><span className="dot" style={{ background: HEX[k] }} />{l}: tahmin <b>{pred ? Math.round(pred[k]) : "?"} / 9</b></div>
+        <div className="emo" key={k}><div><span className="dot" style={{ background: HEX[k] }} />{l}: tahmin <b>{pred ? Math.round(pred[k]) : "?"} / 10</b></div>
           <div className="scale five">{OPT.map(([v, t]) =>
             <button key={v} className={off[k] === v ? "on" : ""} onClick={() => setOff({ ...off, [k]: v })}>{t}</button>)}</div></div>))}
       <div className="emo"><div>Genel olarak tahmin ne kadar doğru? (1 = hiç, 9 = tamamen)</div>
@@ -166,7 +179,7 @@ function ResearcherLogin({ onOk, back }) {
 }
 
 function Panel() {
-  const [f, setF] = useState({ school_no: "", day: "", min_fill: "", max_fill: "", grade: "", phase: "" });
+  const [f, setF] = useState({ school_no: "", day: "", min_fill: "", max_fill: "", grade: "", phase: "", slot: "" });
   const [rows, setRows] = useState([]); const [prog, setProg] = useState([]); const [msg, setMsg] = useState("");
   const load = useCallback(async () => {
     const q = new URLSearchParams(Object.entries(f).filter(([, v]) => v !== "")).toString();
@@ -185,21 +198,22 @@ function Panel() {
       <button className="btn sm alt" onClick={async () => { setMsg(JSON.stringify(await api("/researcher/train", { method: "POST" }))); load(); }}>Modeli eğit</button>
       {msg && <p className="mute">{msg}</p>}
       <h3>İlerleme</h3>
-      <div className="scroll"><table><thead><tr><th>No</th><th>Sınıf</th><th>Gün</th><th>İlerleme</th></tr></thead><tbody>
-        {prog.map((p) => <tr key={p.school_no}><td>{p.school_no}</td><td>{p.grade}</td><td>{p.completed_days}/20</td>
+      <div className="scroll"><table><thead><tr><th>Kod</th><th>Sınıf</th><th>Yaş</th><th>Gün</th><th>İlerleme</th></tr></thead><tbody>
+        {prog.map((p) => <tr key={p.school_no}><td>{p.school_no}</td><td>{p.grade}</td><td>{p.age}</td><td>{p.completed_days}/20</td>
           <td style={{ minWidth: 120 }}><div className="bar"><i style={{ width: p.progress_pct + "%" }} /></div></td></tr>)}</tbody></table></div>
       <h3>Kayıtlar</h3>
       <div className="filters">
-        <input type="text" placeholder="Okul no" maxLength={4} value={f.school_no} onChange={set("school_no")} />
+        <input type="text" placeholder="Kod (1453 veya 1453a)" maxLength={5} value={f.school_no} onChange={set("school_no")} />
         <select value={f.day} onChange={set("day")}><option value="">Tüm günler</option>{[...Array(20)].map((_, i) => <option key={i} value={i + 1}>Gün {i + 1}</option>)}</select>
         <input type="number" placeholder="Min doluluk %" value={f.min_fill} onChange={set("min_fill")} />
         <input type="number" placeholder="Max doluluk %" value={f.max_fill} onChange={set("max_fill")} />
         <select value={f.grade} onChange={set("grade")}><option value="">Tüm sınıflar</option>{[9, 10, 11, 12].map((g) => <option key={g} value={g}>{g}. sınıf</option>)}</select>
-        <select value={f.phase} onChange={set("phase")}><option value="">Tüm aşamalar</option><option value="collect">Veri (1-10)</option><option value="feedback">Geri bildirim (11-20)</option></select></div>
+        <select value={f.phase} onChange={set("phase")}><option value="">Tüm aşamalar</option><option value="collect">Veri (1-10)</option><option value="feedback">Geri bildirim (11-20)</option></select>
+        <select value={f.slot} onChange={set("slot")}><option value="">Tüm harfler</option><option value="a">a</option><option value="b">b</option><option value="c">c</option></select></div>
       <p className="mute">Duygu hücreleri: gerçek puan / yapay zekâ tahmini (parantez: katılımcı geri bildirimi, −2 çok düşük … +2 çok yüksek)</p>
-      <div className="scroll"><table><thead><tr><th>Çizim</th><th>No</th><th>Sınıf</th><th>Aşama</th><th>Gün</th><th>Süre</th><th>Doluluk %</th><th>Boşluk %</th><th>Renkler</th><th>Doğruluk (1-9)</th>
+      <div className="scroll"><table><thead><tr><th>Çizim</th><th>Kod</th><th>Sınıf</th><th>Yaş</th><th>Aşama</th><th>Gün</th><th>Süre</th><th>Doluluk %</th><th>Boşluk %</th><th>Renkler</th><th>Doğruluk (1-9)</th>
         {EMO.map(([k, l]) => <th key={k}>{l}</th>)}</tr></thead><tbody>
-        {rows.map((r) => <tr key={r.entry_id}><td><img src={imgUrl(r.entry_id)} alt="çizim" /></td><td>{r.school_no}</td><td>{r.grade}</td><td>{r.phase === "collect" ? "Veri" : "Geri bildirim"}</td><td>{r.day}</td><td>{r.duration_sec}s</td>
+        {rows.map((r) => <tr key={r.entry_id}><td><img src={imgUrl(r.entry_id)} alt="çizim" /></td><td>{r.school_no}</td><td>{r.grade}</td><td>{r.age}</td><td>{r.phase === "collect" ? "Veri" : "Geri bildirim"}</td><td>{r.day}</td><td>{r.duration_sec}s</td>
           <td>{r.fill_pct}</td><td>{r.empty_pct}</td><td title={JSON.stringify(r.color_ratios)}>{r.dominant_colors}</td><td>{r.fb_overall ?? "–"}</td>
           {EMO.map(([k]) => <td key={k}>{r[k] ?? "–"} / {r["ai_" + k] ?? "–"}{r["fb_" + k] != null && ` (${r["fb_" + k] > 0 ? "+" : ""}${r["fb_" + k]})`}</td>)}</tr>)}</tbody></table></div></div>);
 }

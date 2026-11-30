@@ -32,13 +32,13 @@ def train_and_store():
         joblib.dump({"model": rf, "version": ver}, MODEL)
         db.execute(delete(AIPrediction).where(AIPrediction.entry_id.in_([e.id for e in es])))
         for e, p in zip(es, oof):   # araştırmacı paneli için dürüst (out-of-fold) tahminler
-            db.add(AIPrediction(entry_id=e.id, model_version=ver, **{k_: float(np.clip(v, 1, 9)) for k_, v in zip(EMOTIONS, p)}))
+            db.add(AIPrediction(entry_id=e.id, model_version=ver, **{k_: float(np.clip(v, 0, 10)) for k_, v in zip(EMOTIONS, p)}))
         db.commit()
         return {"trained": True, "version": ver, "n": len(es), "cv_mae": round(mae, 3)}
 
 def predict(m, duration=90):
     b = joblib.load(MODEL); p = b["model"].predict([features(m, duration)])[0]
-    return {k: round(float(np.clip(v, 1, 9)), 1) for k, v in zip(EMOTIONS, p)}, b["version"]
+    return {k: round(float(np.clip(v, 0, 10)), 1) for k, v in zip(EMOTIONS, p)}, b["version"]
 
 def ensure_model():   # ücretsiz sunucuda dosya silinebilir; yoksa veritabanından yeniden eğit
     return model_exists() or bool(train_and_store().get("trained"))

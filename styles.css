@@ -39,3 +39,4 @@ td img { width:56px; height:74px; object-fit:contain; background:#fff; border:1p
 @media (prefers-reduced-motion:no-preference) { .bar i { transition:width .4s; } }
 
 .scale.five { grid-template-columns:repeat(5,1fr); } .scale.four { grid-template-columns:repeat(4,1fr); }
+.scale.eleven { grid-template-columns:repeat(11,1fr); gap:3px; } .scale.eleven button { font-size:.85rem; padding:10px 0; }
