@@ -18,7 +18,7 @@ export default function App() {
     <div className="wrap">
       <div className="wheel" aria-hidden />
       <h1>Duygularını çiz, puanla</h1>
-      <p className="mute">10 gün boyunca her gün kısa bir çizim yap ve o anki duygularını işaretle.</p>
+      <p className="mute">20 gün boyunca her gün kısa bir çizim yap. İlk 10 gün duygularını sen puanlarsın, sonraki 10 günde yapay zekâ tahmin eder ve sen geri bildirim verirsin.</p>
       <button className="btn" onClick={() => go("plogin")}>Katılımcı Girişi</button>
       <button className="btn alt" onClick={() => go("rlogin")}>Araştırmacı Paneli</button>
     </div>);
@@ -27,41 +27,34 @@ export default function App() {
 
   if (screen === "dash") return (
     <div className="wrap">
-      <h1>Gün {st.finished ? DAYS_DONE : st.next_day} / 10</h1>
-      <div className="bar"><i style={{ width: `${st.completed_days * 10}%` }} /></div>
-      {st.finished ? <p>10 günlük süreci tamamladın, teşekkürler!</p>
+      <h1>Gün {st.finished ? st.total_days : st.next_day} / {st.total_days}</h1>
+      <div className="bar"><i style={{ width: `${(st.completed_days * 100) / st.total_days}%` }} /></div>
+      {st.finished ? <p>20 günlük süreci tamamladın. Verilerin kaydedildi, katıldığın için teşekkürler!</p>
         : st.today_done ? <p>Bugünkü kaydını tamamladın. Yarın tekrar bekliyoruz.</p>
-        : <button className="btn" onClick={() => go("draw")}>Çizime başla</button>}
-      {st.finished && st.model_ready && <button className="btn alt" onClick={() => go("predict")}>Çizimden duygu tahmini dene</button>}
+        : <>
+            <p className="mute">{st.phase === "collect" ? "Ne hissediyorsan çiz ve duygularını puanla." : "Çiz; yapay zekâ duygularını tahmin etsin, sen de ne kadar doğru olduğunu söyle."}</p>
+            <button className="btn" onClick={() => go("draw")}>Çizime başla</button></>}
     </div>);
 
   if (screen === "draw") return (
     <DrawScreen title="Şu an ne hissediyorsan çiz" onDone={async (blob, sec) => {
       const fd = new FormData(); fd.append("drawing", blob, "drawing.png"); fd.append("duration_sec", sec);
-      const r = await api("/entries", { body: fd }); setEntry(r.entry_id); go("emotions");
+      const r = await api("/entries", { body: fd }); setEntry(r.entry_id); setPred(r.predicted); go(r.phase === "feedback" ? "feedback" : "emotions");
     }} />);
 
   if (screen === "emotions") return <Emotions onDone={(s) => { setSt(s); go("dash"); }} id={entry} />;
 
-  if (screen === "predict") return pred ? (
-    <div className="wrap"><h1>Yapay zekâ tahmini</h1>
-      {EMO.map(([k, l]) => <p key={k}><span className="dot" style={{ display: "inline-block", background: HEX[k], marginRight: 8 }} />{l}: <b>{pred[k]}</b> / 9</p>)}
-      <button className="btn" onClick={() => { setPred(null); go("dash"); }}>Geri dön</button></div>
-  ) : <DrawScreen title="Çiz, yapay zekâ puanlasın" onDone={async (blob, sec) => {
-      const fd = new FormData(); fd.append("drawing", blob, "d.png"); fd.append("duration_sec", sec);
-      setPred((await api("/predict", { body: fd })).scores);
-    }} />;
+  if (screen === "feedback") return <Feedback id={entry} pred={pred} onDone={(s) => { setSt(s); setPred(null); go("dash"); }} />;
 
   if (screen === "rlogin") return <ResearcherLogin onOk={() => go("panel")} back={() => go("home")} />;
   return <Panel />;
 }
-const DAYS_DONE = 10;
 
 function ParticipantLogin({ onOk, back }) {
-  const [no, setNo] = useState(""); const [ok, setOk] = useState(false); const [err, setErr] = useState("");
-  const valid = /^\d{4}$/.test(no) && ok;
+  const [no, setNo] = useState(""); const [grade, setGrade] = useState(0); const [ok, setOk] = useState(false); const [err, setErr] = useState("");
+  const valid = /^\d{4}$/.test(no) && ok && grade > 0;
   const submit = async () => {
-    try { const r = await api("/participant/login", { json: { school_no: no, consent: ok } }); setToken(r.token); onOk(r); }
+    try { const r = await api("/participant/login", { json: { school_no: no, grade, consent: ok } }); setToken(r.token); onOk(r); }
     catch (e) { setErr(e.message); }
   };
   return (
@@ -71,6 +64,9 @@ function ParticipantLogin({ onOk, back }) {
         onChange={(e) => setNo(e.target.value.replace(/\D/g, ""))} />
       <label className="check"><input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} />
         Kişisel verilerin ve çizimlerin bilimsel araştırma kapsamında gizlilikle işleneceğini kabul ediyorum</label>
+      <label>Sınıfın</label>
+      <div className="scale four">{[9, 10, 11, 12].map((g) =>
+        <button key={g} className={grade === g ? "on" : ""} onClick={() => setGrade(g)}>{g}. sınıf</button>)}</div>
       {err && <p className="err">{err}</p>}
       <button className="btn" disabled={!valid} onClick={submit}>Giriş yap</button>
       <button className="btn alt" onClick={back}>Geri</button></div>);
@@ -138,6 +134,26 @@ function Emotions({ id, onDone }) {
         try { onDone(await api(`/entries/${id}/emotions`, { json: v })); } catch (e) { setErr(e.message); } }}>Kaydet</button></div>);
 }
 
+function Feedback({ id, pred, onDone }) {
+  const [off, setOff] = useState({}); const [overall, setOverall] = useState(0); const [err, setErr] = useState("");
+  const ready = overall > 0 && EMO.every(([k]) => off[k] !== undefined);
+  const OPT = [[-2, "−−"], [-1, "−"], [0, "✓"], [1, "+"], [2, "++"]];
+  return (
+    <div className="wrap"><h1>Yapay zekâ tahmini</h1>
+      <p className="mute">Çizimine bakarak şu an böyle hissettiğini tahmin etti. Her duygu için tahmin sence nasıl?</p>
+      <p className="mute">−− çok düşük, − biraz düşük, ✓ doğru, + biraz yüksek, ++ çok yüksek</p>
+      {EMO.map(([k, l]) => (
+        <div className="emo" key={k}><div><span className="dot" style={{ background: HEX[k] }} />{l}: tahmin <b>{pred ? Math.round(pred[k]) : "?"} / 9</b></div>
+          <div className="scale five">{OPT.map(([v, t]) =>
+            <button key={v} className={off[k] === v ? "on" : ""} onClick={() => setOff({ ...off, [k]: v })}>{t}</button>)}</div></div>))}
+      <div className="emo"><div>Genel olarak tahmin ne kadar doğru? (1 = hiç, 9 = tamamen)</div>
+        <div className="scale">{[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) =>
+          <button key={n} className={overall === n ? "on" : ""} onClick={() => setOverall(n)}>{n}</button>)}</div></div>
+      {err && <p className="err">{err}</p>}
+      <button className="btn" disabled={!ready} onClick={async () => {
+        try { onDone(await api(`/entries/${id}/feedback`, { json: { overall, offsets: off } })); } catch (e) { setErr(e.message); } }}>Kaydet</button></div>);
+}
+
 function ResearcherLogin({ onOk, back }) {
   const [u, setU] = useState(""); const [p, setP] = useState(""); const [err, setErr] = useState("");
   return (
@@ -150,7 +166,7 @@ function ResearcherLogin({ onOk, back }) {
 }
 
 function Panel() {
-  const [f, setF] = useState({ school_no: "", day: "", min_fill: "", max_fill: "" });
+  const [f, setF] = useState({ school_no: "", day: "", min_fill: "", max_fill: "", grade: "", phase: "" });
   const [rows, setRows] = useState([]); const [prog, setProg] = useState([]); const [msg, setMsg] = useState("");
   const load = useCallback(async () => {
     const q = new URLSearchParams(Object.entries(f).filter(([, v]) => v !== "")).toString();
@@ -169,19 +185,21 @@ function Panel() {
       <button className="btn sm alt" onClick={async () => { setMsg(JSON.stringify(await api("/researcher/train", { method: "POST" }))); load(); }}>Modeli eğit</button>
       {msg && <p className="mute">{msg}</p>}
       <h3>İlerleme</h3>
-      <div className="scroll"><table><thead><tr><th>No</th><th>Gün</th><th>İlerleme</th></tr></thead><tbody>
-        {prog.map((p) => <tr key={p.school_no}><td>{p.school_no}</td><td>{p.completed_days}/10</td>
+      <div className="scroll"><table><thead><tr><th>No</th><th>Sınıf</th><th>Gün</th><th>İlerleme</th></tr></thead><tbody>
+        {prog.map((p) => <tr key={p.school_no}><td>{p.school_no}</td><td>{p.grade}</td><td>{p.completed_days}/20</td>
           <td style={{ minWidth: 120 }}><div className="bar"><i style={{ width: p.progress_pct + "%" }} /></div></td></tr>)}</tbody></table></div>
       <h3>Kayıtlar</h3>
       <div className="filters">
         <input type="text" placeholder="Okul no" maxLength={4} value={f.school_no} onChange={set("school_no")} />
-        <select value={f.day} onChange={set("day")}><option value="">Tüm günler</option>{[...Array(10)].map((_, i) => <option key={i} value={i + 1}>Gün {i + 1}</option>)}</select>
+        <select value={f.day} onChange={set("day")}><option value="">Tüm günler</option>{[...Array(20)].map((_, i) => <option key={i} value={i + 1}>Gün {i + 1}</option>)}</select>
         <input type="number" placeholder="Min doluluk %" value={f.min_fill} onChange={set("min_fill")} />
-        <input type="number" placeholder="Max doluluk %" value={f.max_fill} onChange={set("max_fill")} /></div>
-      <p className="mute">Duygu hücreleri: gerçek / yapay zekâ tahmini</p>
-      <div className="scroll"><table><thead><tr><th>Çizim</th><th>No</th><th>Gün</th><th>Süre</th><th>Doluluk %</th><th>Boşluk %</th><th>Renkler</th>
+        <input type="number" placeholder="Max doluluk %" value={f.max_fill} onChange={set("max_fill")} />
+        <select value={f.grade} onChange={set("grade")}><option value="">Tüm sınıflar</option>{[9, 10, 11, 12].map((g) => <option key={g} value={g}>{g}. sınıf</option>)}</select>
+        <select value={f.phase} onChange={set("phase")}><option value="">Tüm aşamalar</option><option value="collect">Veri (1-10)</option><option value="feedback">Geri bildirim (11-20)</option></select></div>
+      <p className="mute">Duygu hücreleri: gerçek puan / yapay zekâ tahmini (parantez: katılımcı geri bildirimi, −2 çok düşük … +2 çok yüksek)</p>
+      <div className="scroll"><table><thead><tr><th>Çizim</th><th>No</th><th>Sınıf</th><th>Aşama</th><th>Gün</th><th>Süre</th><th>Doluluk %</th><th>Boşluk %</th><th>Renkler</th><th>Doğruluk (1-9)</th>
         {EMO.map(([k, l]) => <th key={k}>{l}</th>)}</tr></thead><tbody>
-        {rows.map((r) => <tr key={r.entry_id}><td><img src={imgUrl(r.entry_id)} alt="çizim" /></td><td>{r.school_no}</td><td>{r.day}</td><td>{r.duration_sec}s</td>
-          <td>{r.fill_pct}</td><td>{r.empty_pct}</td><td title={JSON.stringify(r.color_ratios)}>{r.dominant_colors}</td>
-          {EMO.map(([k]) => <td key={k}>{r[k]} / {r["ai_" + k] ?? "–"}</td>)}</tr>)}</tbody></table></div></div>);
+        {rows.map((r) => <tr key={r.entry_id}><td><img src={imgUrl(r.entry_id)} alt="çizim" /></td><td>{r.school_no}</td><td>{r.grade}</td><td>{r.phase === "collect" ? "Veri" : "Geri bildirim"}</td><td>{r.day}</td><td>{r.duration_sec}s</td>
+          <td>{r.fill_pct}</td><td>{r.empty_pct}</td><td title={JSON.stringify(r.color_ratios)}>{r.dominant_colors}</td><td>{r.fb_overall ?? "–"}</td>
+          {EMO.map(([k]) => <td key={k}>{r[k] ?? "–"} / {r["ai_" + k] ?? "–"}{r["fb_" + k] != null && ` (${r["fb_" + k] > 0 ? "+" : ""}${r["fb_" + k]})`}</td>)}</tr>)}</tbody></table></div></div>);
 }

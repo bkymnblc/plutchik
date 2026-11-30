@@ -37,3 +37,5 @@ canvas { width:100%; aspect-ratio:3/4; background:#fff; border:1.5px solid var(-
 th, td { padding:6px 8px; border-bottom:1px solid var(--line); text-align:left; white-space:nowrap; } th { background:#eaedf6; position:sticky; top:0; }
 td img { width:56px; height:74px; object-fit:contain; background:#fff; border:1px solid var(--line); border-radius:6px; }
 @media (prefers-reduced-motion:no-preference) { .bar i { transition:width .4s; } }
+
+.scale.five { grid-template-columns:repeat(5,1fr); } .scale.four { grid-template-columns:repeat(4,1fr); }

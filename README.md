@@ -22,3 +22,10 @@ sarı=Neşe, açık yeşil=Güven, koyu yeşil=Korku, açık mavi=Şaşkınlık,
 
 ## Katılımcıların kendi telefonundan kullanımı
 Uygulama tek adresten yayınlanır (arayüz + API). Dockerfile'ı Render/Railway gibi bir barındırmaya verin; çıkan https adresini katılımcılara gönderin.
+
+## 20 günlük akış
+- Giriş: 4 haneli no + sınıf (9-12) + onay.
+- Gün 1-10 (veri): çizim + 8 duygu puanı. 10. gün bitince model eğitilir.
+- Gün 11-20 (geri bildirim): çizim -> yapay zekâ 8 duyguyu tahmin eder -> katılımcı her duygu için tahmini değerlendirir (-2..+2) ve genel doğruluğu 1-9 puanlar.
+- 20. gün sonunda katılımcının verisi tamamlanmış sayılır.
+- Eski (10 günlük) şemayla çalışan veritabanı ilk açılışta bir kereliğine sıfırlanır.
