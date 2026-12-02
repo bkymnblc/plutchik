@@ -37,3 +37,25 @@ Eski şemayla çalışan veritabanı ilk açılışta bir kereliğine sıfırlan
 
 ## Güncelleme
 Yaş için sınır yok (yalnızca rakam). 8 duygu 0-10 arası puanlanır (0 = hiç, 10 = çok yoğun); yapay zekâ tahmini de 0-10'dur. Geri bildirimdeki genel doğruluk puanı 1-9 kalır.
+
+## 14 + 7 günlük akış ve doğruluk analizi
+- Gün 1-14: veri toplama (kişiye özel modelin eğitimi). Gün 15-21: yapay zekâ tahmini + katılımcı geri bildirimi.
+- Harfler: a = Sabah, b = Öğle, c = Akşam (varsayım; kodda `analysis.py` içindeki SLOT sözlüğünden değiştirilir).
+- Araştırmacı panelinde "Doğruluk analizi": genel, yaş grubu (13 ve altı, 14-15, 16-17, 18+), sınıf, saat, yaş x saat, sınıf x saat, duygu ve kişi x saat tabloları; "Analizi Excel indir" ile çok sayfalı Excel.
+- Tam doğru % = geri bildirimde ✓ oranı; Yakın doğru % = sapması -1, 0, +1 olanların oranı.
+- Eski veritabanında gün sınırı (20) kısıtlaması Postgres'te veri silinmeden kaldırılır.
+
+## Tamamlama ve teşekkür belgesi
+- Aynı okul numarasının a, b ve c kodlarının üçü de 21 günü bitirince katılımcı "Tamamlama belgemi hazırla" ile ad soyad, okul numarası, sınıf ve şube girer; önizleme anında görünür, PDF veya PNG olarak indirilir.
+- Belge bilgileri `certificates` tablosunda saklanır; araştırmacı panelinde "Okul numarası bazında tamamlanma ve belgeler" bölümünde görünür.
+- Hazırlayanlar: Ece ŞENTUNA, Baki Eymen BALCI (`certificate.js` içindeki PREPARERS).
+- Dikkat: ad soyad kişisel veridir; araştırma verisi dışa aktarmalarına (CSV/Excel/analiz) eklenmez.
+
+## Belgedeki görseller
+- `logo.jpg`: proje logosu (hazır). Belgede sol üstte, yuvarlak kesilmiş olarak görünür.
+- `ataturk.jpg` (veya .png): Atatürk fotoğrafı. Belgede sağ üstte görünür.
+- `imza.png` (veya .jpg): Atatürk imzası (mümkünse şeffaf arka planlı PNG). Fotoğrafın altında görünür.
+- Bu iki dosya depoya eklenmedikçe ilgili alan belgede boş kalır. Dosyaları GitHub'da depo ana dizinine, bu adlarla yüklemek yeterlidir; Dockerfile kurulum sırasında otomatik alır.
+
+## Sınıf
+Sınıf seçenekleri: 9., 10., 11., 12. ve Diğer. Veritabanı ve dışa aktarmada Diğer = 0 olarak saklanır; analiz tablolarında "Diğer" yazar.

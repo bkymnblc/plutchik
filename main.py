@@ -7,7 +7,7 @@ from fastapi.responses import Response, StreamingResponse
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from sqlalchemy import select
-from . import vision, ml
+from . import vision, ml, analysis
 from .models import *
 
 SECRET = os.getenv("JWT_SECRET", "degistir")
@@ -42,20 +42,21 @@ def me(db, sub): return db.scalar(select(Participant).where(Participant.school_n
 # ---------- Katılımcı ----------
 class PLogin(BaseModel):
     school_no: str = Field(pattern=r"^\d{4}[abcABC]$")   # 4 rakam + a/b/c
-    grade: int = Field(ge=9, le=12)
+    grade: int = Field(ge=0, le=12)   # 0 = Diğer
     age: int = Field(ge=0, le=999)   # sınır yok (yalnızca rakam)
     consent: bool
 
 @app.post("/api/participant/login")
 def p_login(b: PLogin, db=Depends(get_db)):
     if not b.consent: raise HTTPException(400, "Gizlilik onayı zorunludur")
+    if b.grade not in (0, 9, 10, 11, 12): raise HTTPException(422, "Sınıf geçersiz")
     code = b.school_no.lower()
     p = me(db, code)
     if not p:
         p = Participant(school_no=code, student_no=code[:4], slot=code[4], grade=b.grade, age=b.age, consent_at=now())
         db.add(p); db.commit()
     elif p.grade is None or p.age is None:
-        p.grade = p.grade or b.grade; p.age = p.age or b.age; db.commit()
+        p.grade = b.grade if p.grade is None else p.grade; p.age = b.age if p.age is None else p.age; db.commit()
     return {"token": token(p.school_no, "participant"), **status(db, p)}
 
 @app.get("/api/participant/status")
@@ -126,7 +127,7 @@ def rows(db, school_no=None, day=None, min_fill=None, max_fill=None, grade=None,
     if school_no: q = q.where(Participant.school_no.startswith(school_no.lower(), autoescape=True))   # 1453 yazınca a/b/c hepsi
     if slot: q = q.where(Participant.slot == slot.lower())
     if day: q = q.where(DailyEntry.day_no == day)
-    if grade: q = q.where(Participant.grade == grade)
+    if grade is not None: q = q.where(Participant.grade == grade)
     if phase == "collect": q = q.where(DailyEntry.day_no <= COLLECT_DAYS)
     elif phase == "feedback": q = q.where(DailyEntry.day_no > COLLECT_DAYS)
     out = []
@@ -178,6 +179,79 @@ def export(fmt: str = "csv", sub=Depends(auth("researcher")), db=Depends(get_db)
 
 @app.post("/api/researcher/train")
 def train(sub=Depends(auth("researcher"))): return ml.train_and_store()
+
+# ---------- Tamamlama belgesi ----------
+def cert_dict(c):
+    return {"student_no": c.student_no, "full_name": c.full_name, "number": c.number, "grade": c.grade,
+            "section": c.section, "issued_at": c.issued_at.isoformat(timespec="seconds")}
+
+def cert_status(db, p):
+    codes = {}
+    for slot in "abc":
+        q = me(db, p.student_no + slot)
+        codes[slot] = sum(e.completed for e in q.entries) if q else 0
+    c = db.scalar(select(Certificate).where(Certificate.student_no == p.student_no))
+    return {"codes": codes, "total_days": TOTAL_DAYS, "eligible": all(v >= TOTAL_DAYS for v in codes.values()),
+            "certificate": cert_dict(c) if c else None, "defaults": {"number": p.student_no, "grade": p.grade}}
+
+class CertIn(BaseModel):
+    full_name: str = Field(min_length=3, max_length=80)
+    number: str = Field(pattern=r"^\d{1,10}$")
+    grade: int = Field(ge=0, le=12)   # 0 = Diğer
+    section: str = Field(min_length=1, max_length=10)
+
+@app.get("/api/participant/certificate")
+def cert_get(sub=Depends(auth("participant")), db=Depends(get_db)): return cert_status(db, me(db, sub))
+
+@app.post("/api/participant/certificate")
+def cert_save(b: CertIn, sub=Depends(auth("participant")), db=Depends(get_db)):
+    if b.grade not in (0, 9, 10, 11, 12): raise HTTPException(422, "Sınıf geçersiz")
+    p = me(db, sub); st = cert_status(db, p)
+    if not st["eligible"]: raise HTTPException(403, "Belge için a, b ve c kodlarının üçünün de 21 günü tamamlaması gerekir")
+    name, section = b.full_name.strip(), b.section.strip()
+    if len(name) < 3 or not section: raise HTTPException(422, "Ad soyad ve şube boş olamaz")
+    c = db.scalar(select(Certificate).where(Certificate.student_no == p.student_no))
+    if not c:
+        c = Certificate(student_no=p.student_no, issued_at=now()); db.add(c)
+    c.full_name, c.number, c.grade, c.section = name, b.number, b.grade, section
+    db.commit()
+    return cert_status(db, p)
+
+@app.get("/api/researcher/students")   # okul numarası bazında a/b/c ilerlemesi ve belgeler
+def students(sub=Depends(auth("researcher")), db=Depends(get_db)):
+    certs = {c.student_no: c for c in db.scalars(select(Certificate)).all()}
+    by = {}
+    for p in db.scalars(select(Participant).order_by(Participant.student_no, Participant.slot)).all():
+        s = by.setdefault(p.student_no, {"student_no": p.student_no, "grade": p.grade, "age": p.age, "a": 0, "b": 0, "c": 0})
+        s[p.slot] = sum(e.completed for e in p.entries)
+    out = []
+    for no, s in by.items():
+        s["eligible"] = all(s[x] >= TOTAL_DAYS for x in "abc")
+        s["certificate"] = cert_dict(certs[no]) if no in certs else None
+        out.append(s)
+    return out
+
+# ---------- Doğruluk analizi (geri bildirim aşaması) ----------
+def _analysis(db):
+    return analysis.build(rows(db, phase="feedback"), rows(db, phase="collect"))
+
+@app.get("/api/researcher/analysis")
+def analysis_view(sub=Depends(auth("researcher")), db=Depends(get_db)):
+    tabs = _analysis(db)
+    if not tabs: return {"tables": [], "note": analysis.NOTE, "message": "Henüz geri bildirim verisi yok."}
+    return {"note": analysis.NOTE, "tables": [{"title": t["title"], "columns": list(t["df"].columns),
+            "rows": json.loads(t["df"].to_json(orient="records"))} for t in tabs]}
+
+@app.get("/api/researcher/analysis/export")
+def analysis_export(sub=Depends(auth("researcher")), db=Depends(get_db)):
+    tabs = _analysis(db)
+    if not tabs: raise HTTPException(404, "Henüz geri bildirim verisi yok")
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as w:
+        for t in tabs: t["df"].to_excel(w, sheet_name=t["sheet"], index=False)
+    buf.seek(0)
+    return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             headers={"Content-Disposition": 'attachment; filename="plutchik_analiz.xlsx"'})
 
 # ---------- Web arayüzü: tek adresten sunulur (katılımcılar kendi telefonundan açar) ----------
 from fastapi.staticfiles import StaticFiles

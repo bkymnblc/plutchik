@@ -40,3 +40,5 @@ td img { width:56px; height:74px; object-fit:contain; background:#fff; border:1p
 
 .scale.five { grid-template-columns:repeat(5,1fr); } .scale.four { grid-template-columns:repeat(4,1fr); }
 .scale.eleven { grid-template-columns:repeat(11,1fr); gap:3px; } .scale.eleven button { font-size:.85rem; padding:10px 0; }
+
+.cert { border:1px solid var(--line); border-radius:8px; background:#fff; margin:12px 0; overflow-x:auto; } .cert svg { display:block; width:100%; min-width:640px; height:auto; }

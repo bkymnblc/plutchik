@@ -3,7 +3,7 @@ import os, re, datetime as dt
 from sqlalchemy import create_engine, inspect, text, ForeignKey, SmallInteger, Float, String, JSON, LargeBinary, UniqueConstraint, CheckConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker, deferred
 
-COLLECT_DAYS, TOTAL_DAYS = 10, 20   # 1-10: veri toplama, 11-20: yapay zekâ tahmini + geri bildirim
+COLLECT_DAYS, TOTAL_DAYS = 14, 21   # 1-14: veri toplama (eğitim), 15-21: yapay zekâ tahmini + geri bildirim
 EMOTIONS = ["joy", "trust", "fear", "surprise", "sadness", "disgust", "anger", "anticipation"]
 _url = os.getenv("DATABASE_URL", "sqlite:///plutchik.db")  # üretimde PostgreSQL
 if _url.startswith("postgres://"): _url = _url.replace("postgres://", "postgresql+psycopg://", 1)
@@ -21,8 +21,8 @@ class Participant(Base):
     student_no: Mapped[str] = mapped_column(String(4), index=True)             # kodun 4 haneli okul numarası kısmı
     slot: Mapped[str] = mapped_column(String(1))                               # kodun harfi: a, b veya c (günde 3 ölçüm)
     age: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
-    grade: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)  # sınıf: 9-12
-    __table_args__ = (CheckConstraint("grade BETWEEN 9 AND 12"), CheckConstraint("slot IN ('a','b','c')"))
+    grade: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)  # sınıf: 9-12, 0 = Diğer
+    __table_args__ = (CheckConstraint("grade = 0 OR grade BETWEEN 9 AND 12"), CheckConstraint("slot IN ('a','b','c')"))
     consent_at: Mapped[dt.datetime]
     created_at: Mapped[dt.datetime] = mapped_column(default=now)
     entries: Mapped[list["DailyEntry"]] = relationship(back_populates="participant")
@@ -37,7 +37,7 @@ class DailyEntry(Base):
     completed: Mapped[bool] = mapped_column(default=False)  # duygu puanları da girilince True
     created_at: Mapped[dt.datetime] = mapped_column(default=now)
     __table_args__ = (UniqueConstraint("participant_id", "day_no"),
-                      CheckConstraint("day_no BETWEEN 1 AND 20"),
+                      CheckConstraint("day_no BETWEEN 1 AND 21"),
                       CheckConstraint("duration_sec BETWEEN 30 AND 180"))
     participant: Mapped[Participant] = relationship(back_populates="entries")
     metric: Mapped["DrawingMetric"] = relationship(cascade="all, delete-orphan", uselist=False)
@@ -88,15 +88,27 @@ class EmotionFeedback(Base):   # 11-20. gün: katılımcının yapay zekâ tahmi
     offsets: Mapped[dict] = mapped_column(JSON)          # {duygu: -2..+2}  (-2 tahmin çok düşük ... +2 çok yüksek)
     __table_args__ = (CheckConstraint("overall BETWEEN 1 AND 9"),)
 
+class Certificate(Base):   # 21 günü (a, b, c) tamamlayan öğrencinin teşekkür belgesi
+    __tablename__ = "certificates"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    student_no: Mapped[str] = mapped_column(String(4), unique=True, index=True)
+    full_name: Mapped[str] = mapped_column(String(80))
+    number: Mapped[str] = mapped_column(String(10))
+    grade: Mapped[int] = mapped_column(SmallInteger)
+    section: Mapped[str] = mapped_column(String(10))   # şube
+    issued_at: Mapped[dt.datetime] = mapped_column(default=now)
+
 def init_db():
     insp = inspect(engine)
     if insp.has_table("participants"):
         if "age" not in [c["name"] for c in insp.get_columns("participants")]:
             Base.metadata.drop_all(engine)   # çok eski şema: sıfırlanır
-        elif engine.dialect.name == "postgresql":   # eski kısıtlamaları (yaş 10-30, duygu 1-9) kaldır; veri silinmez
-            old = {"participants": r"\bage\b", "emotion_scores": r"<= 9\b"}
-            for tbl, pat in old.items():
+        elif engine.dialect.name == "postgresql":   # eski kısıtlamaları kaldır; veri silinmez
+            old = {"participants": lambda t: re.search(r"\bage\b", t) or (re.search(r"\bgrade\b", t) and "grade = 0" not in t),
+                   "emotion_scores": lambda t: re.search(r"<= 9\b", t),
+                   "daily_entries": lambda t: re.search(r"<= 20\b", t)}
+            for tbl, bad in old.items():
                 for ck in insp.get_check_constraints(tbl):
-                    if ck.get("name") and re.search(pat, ck.get("sqltext") or ""):
+                    if ck.get("name") and bad(ck.get("sqltext") or ""):
                         with engine.begin() as c: c.execute(text(f'ALTER TABLE {tbl} DROP CONSTRAINT "{ck["name"]}"'))
     Base.metadata.create_all(engine)

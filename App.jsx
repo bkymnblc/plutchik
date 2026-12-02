@@ -1,6 +1,9 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import { api, setToken, imgUrl } from "./api.js";
+import { certificateSVG, downloadPdf, downloadPng, makeData, fromRecord, loadAssets } from "./certificate.js";
 
+const gl = (g) => (g === 0 ? "Diğer" : g);   // sınıf 0 = Diğer
+const GRADES = [9, 10, 11, 12, 0];
 const EMO = [["joy", "Neşe"], ["trust", "Güven"], ["fear", "Korku"], ["surprise", "Şaşkınlık"],
              ["sadness", "Üzüntü"], ["disgust", "İğrenme"], ["anger", "Öfke"], ["anticipation", "Beklenti"]];
 const PALETTE = [...EMO.map(([k]) => `var(--${k})`), "#111"];
@@ -18,7 +21,7 @@ export default function App() {
     <div className="wrap">
       <div className="wheel" aria-hidden />
       <h1>Duygularını çiz, puanla</h1>
-      <p className="mute">20 gün boyunca her gün kısa bir çizim yap. İlk 10 gün duygularını sen puanlarsın, sonraki 10 günde yapay zekâ tahmin eder ve sen geri bildirim verirsin.</p>
+      <p className="mute">21 gün boyunca her gün kısa bir çizim yap. İlk 14 gün duygularını sen puanlarsın, sonraki 7 günde yapay zekâ tahmin eder ve sen geri bildirim verirsin.</p>
       <button className="btn" onClick={() => go("plogin")}>Katılımcı Girişi</button>
       <button className="btn alt" onClick={() => go("rlogin")}>Araştırmacı Paneli</button>
     </div>);
@@ -29,7 +32,8 @@ export default function App() {
     <div className="wrap">
       <h1>Gün {st.finished ? st.total_days : st.next_day} / {st.total_days}</h1>
       <div className="bar"><i style={{ width: `${(st.completed_days * 100) / st.total_days}%` }} /></div>
-      {st.finished ? <p>20 günlük süreci tamamladın. Verilerin kaydedildi, katıldığın için teşekkürler!</p>
+      {st.finished ? <><p>21 günlük süreci tamamladın. Verilerin kaydedildi, katıldığın için teşekkürler!</p>
+          <button className="btn" onClick={() => go("cert")}>Tamamlama belgemi hazırla</button></>
         : st.today_done ? <p>Bugünkü kaydını tamamladın. Yarın tekrar bekliyoruz.</p>
         : <>
             <p className="mute">{st.phase === "collect" ? "Ne hissediyorsan çiz ve duygularını puanla." : "Çiz; yapay zekâ duygularını tahmin etsin, sen de ne kadar doğru olduğunu söyle."}</p>
@@ -46,6 +50,8 @@ export default function App() {
 
   if (screen === "feedback") return <Feedback id={entry} pred={pred} onDone={(s) => { setSt(s); setPred(null); go("dash"); }} />;
 
+  if (screen === "cert") return <CertScreen back={() => go("dash")} />;
+
   if (screen === "rlogin") return <ResearcherLogin onOk={() => go("panel")} back={() => go("home")} />;
   return <Panel />;
 }
@@ -60,9 +66,9 @@ const cleanCode = (v) => {   // 4 rakam + a/b/c
 };
 
 function ParticipantLogin({ onOk, back }) {
-  const [no, setNo] = useState(""); const [grade, setGrade] = useState(0); const [age, setAge] = useState("");
+  const [no, setNo] = useState(""); const [grade, setGrade] = useState(null); const [age, setAge] = useState("");
   const [ok, setOk] = useState(false); const [err, setErr] = useState("");
-  const valid = /^\d{4}[abc]$/.test(no) && ok && grade > 0 && age !== "";
+  const valid = /^\d{4}[abc]$/.test(no) && ok && grade !== null && age !== "";
   const submit = async () => {
     try { const r = await api("/participant/login", { json: { school_no: no, grade, age: +age, consent: ok } }); setToken(r.token); onOk(r); }
     catch (e) { setErr(e.message); }
@@ -75,8 +81,8 @@ function ParticipantLogin({ onOk, back }) {
       <label className="check"><input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} />
         Kişisel verilerin ve çizimlerin bilimsel araştırma kapsamında gizlilikle işleneceğini kabul ediyorum</label>
       <label>Sınıfın</label>
-      <div className="scale four">{[9, 10, 11, 12].map((g) =>
-        <button key={g} className={grade === g ? "on" : ""} onClick={() => setGrade(g)}>{g}. sınıf</button>)}</div>
+      <div className="scale five">{GRADES.map((g) =>
+        <button key={g} className={grade === g ? "on" : ""} onClick={() => setGrade(g)}>{g === 0 ? "Diğer" : `${g}.`}</button>)}</div>
       <label htmlFor="age" style={{ display: "block", marginTop: 14 }}>Yaşın</label>
       <input id="age" type="text" inputMode="numeric" maxLength={3} value={age} placeholder="16"
         onChange={(e) => setAge(e.target.value.replace(/\D/g, ""))} />
@@ -167,6 +173,53 @@ function Feedback({ id, pred, onDone }) {
         try { onDone(await api(`/entries/${id}/feedback`, { json: { overall, offsets: off } })); } catch (e) { setErr(e.message); } }}>Kaydet</button></div>);
 }
 
+function CertScreen({ back }) {
+  const [info, setInfo] = useState(null); const [err, setErr] = useState(""); const [busy, setBusy] = useState(false);
+  const [f, setF] = useState({ name: "", number: "", grade: null, section: "" }); const [assets, setAssets] = useState({});
+  useEffect(() => { loadAssets().then(setAssets); }, []);
+  useEffect(() => {
+    api("/participant/certificate").then((r) => {
+      setInfo(r); const c = r.certificate;
+      setF(c ? { name: c.full_name, number: c.number, grade: c.grade, section: c.section } : { name: "", number: r.defaults.number, grade: r.defaults.grade ?? null, section: "" });
+    }).catch((e) => setErr(e.message));
+  }, []);
+  if (!info) return <div className="wrap"><p className={err ? "err" : "mute"}>{err || "Yükleniyor…"}</p><button className="btn alt" onClick={back}>Geri</button></div>;
+  if (!info.eligible) return (
+    <div className="wrap"><h1>Tamamlama belgesi</h1>
+      <p>Belgeyi alabilmek için aynı okul numarasının <b>a, b ve c</b> kodlarının üçünün de {info.total_days} günü tamamlamış olması gerekir.</p>
+      {[["a", "Sabah"], ["b", "Öğle"], ["c", "Akşam"]].map(([s, l]) =>
+        <p key={s}>{l} ({s}): <b>{info.codes[s]} / {info.total_days}</b> {info.codes[s] >= info.total_days ? "✓" : ""}</p>)}
+      <button className="btn alt" onClick={back}>Geri</button></div>);
+  const valid = f.name.trim().length >= 3 && /^\d{1,10}$/.test(f.number) && f.grade !== null && f.section.trim() !== "";
+  const d = makeData({ name: f.name.trim() || "Ad Soyad", number: f.number || "0000", grade: f.grade ?? "-", section: f.section.trim() || "-" }, info.certificate?.issued_at);
+  const save = async (kind) => {
+    setBusy(true); setErr("");
+    try {
+      const r = await api("/participant/certificate", { json: { full_name: f.name.trim(), number: f.number, grade: f.grade, section: f.section.trim() } });
+      setInfo(r); const dd = fromRecord(r.certificate);
+      await (kind === "pdf" ? downloadPdf(dd) : downloadPng(dd));
+    } catch (e) { setErr(e.message); }
+    setBusy(false);
+  };
+  return (
+    <div className="wrap"><h1>Tamamlama belgesi</h1>
+      <p className="mute">Bilgilerini yaz, belgenin önizlemesi aşağıda hemen değişir.</p>
+      <label htmlFor="cn">Ad Soyad</label>
+      <input id="cn" type="text" maxLength={80} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+      <label htmlFor="cu" style={{ display: "block", marginTop: 10 }}>Okul numarası</label>
+      <input id="cu" type="text" inputMode="numeric" maxLength={10} value={f.number} onChange={(e) => setF({ ...f, number: e.target.value.replace(/\D/g, "") })} />
+      <label style={{ display: "block", marginTop: 10 }}>Sınıf</label>
+      <div className="scale five">{GRADES.map((g) => <button key={g} className={f.grade === g ? "on" : ""} onClick={() => setF({ ...f, grade: g })}>{g === 0 ? "Diğer" : `${g}.`}</button>)}</div>
+      <label htmlFor="cs" style={{ display: "block", marginTop: 10 }}>Şube (örn. A)</label>
+      <input id="cs" type="text" maxLength={10} value={f.section} onChange={(e) => setF({ ...f, section: e.target.value })} />
+      <h3>Önizleme</h3>
+      <div className="cert" dangerouslySetInnerHTML={{ __html: certificateSVG(d, assets) }} />
+      {err && <p className="err">{err}</p>}
+      <button className="btn" disabled={!valid || busy} onClick={() => save("pdf")}>{busy ? "Hazırlanıyor…" : "Kaydet ve PDF indir"}</button>
+      <button className="btn alt" disabled={!valid || busy} onClick={() => save("png")}>Kaydet ve resim (PNG) indir</button>
+      <button className="btn alt" onClick={back}>Geri</button></div>);
+}
+
 function ResearcherLogin({ onOk, back }) {
   const [u, setU] = useState(""); const [p, setP] = useState(""); const [err, setErr] = useState("");
   return (
@@ -180,15 +233,22 @@ function ResearcherLogin({ onOk, back }) {
 
 function Panel() {
   const [f, setF] = useState({ school_no: "", day: "", min_fill: "", max_fill: "", grade: "", phase: "", slot: "" });
-  const [rows, setRows] = useState([]); const [prog, setProg] = useState([]); const [msg, setMsg] = useState("");
+  const [rows, setRows] = useState([]); const [prog, setProg] = useState([]); const [msg, setMsg] = useState(""); const [an, setAn] = useState(null); const [stu, setStu] = useState([]); const [cv, setCv] = useState(null); const [assets, setAssets] = useState({});
+  useEffect(() => { loadAssets().then(setAssets); }, []);
   const load = useCallback(async () => {
     const q = new URLSearchParams(Object.entries(f).filter(([, v]) => v !== "")).toString();
-    setRows(await api("/researcher/entries?" + q)); setProg(await api("/researcher/progress"));
+    setRows(await api("/researcher/entries?" + q)); setProg(await api("/researcher/progress")); setStu(await api("/researcher/students"));
   }, [f]);
   useEffect(() => { load().catch((e) => setMsg(e.message)); }, [load]);
   const download = async (fmt) => {
     const b = await api(`/researcher/export?fmt=${fmt}`, { blob: true });
     const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(b), download: `plutchik.${fmt}` }); a.click();
+  };
+  const downloadAnalysis = async () => {
+    try {
+      const b = await api("/researcher/analysis/export", { blob: true });
+      Object.assign(document.createElement("a"), { href: URL.createObjectURL(b), download: "plutchik_analiz.xlsx" }).click();
+    } catch (e) { setMsg(e.message); }
   };
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   return (
@@ -196,24 +256,42 @@ function Panel() {
       <button className="btn sm" onClick={() => download("csv")}>CSV indir</button>
       <button className="btn sm" onClick={() => download("xlsx")}>Excel indir</button>
       <button className="btn sm alt" onClick={async () => { setMsg("Eğitiliyor…"); try { setMsg((await api("/researcher/train", { method: "POST" })).message); await load(); } catch (e) { setMsg(e.message); } }}>Modelleri eğit</button>
+      <button className="btn sm" onClick={async () => { setMsg("Analiz hazırlanıyor…"); try { setAn(await api("/researcher/analysis")); setMsg(""); } catch (e) { setMsg(e.message); } }}>Doğruluk analizi</button>
+      <button className="btn sm" onClick={downloadAnalysis}>Analizi Excel indir</button>
       {msg && <p className="mute" style={{ whiteSpace: "pre-line" }}>{msg}</p>}
+      {an && (an.tables.length === 0 ? <p className="mute">{an.message}</p> : <>
+        <p className="mute">{an.note}</p>
+        {an.tables.map((t) => (
+          <div key={t.title}><h3>{t.title}</h3>
+            <div className="scroll"><table><thead><tr>{t.columns.map((c) => <th key={c}>{c}</th>)}</tr></thead><tbody>
+              {t.rows.map((r, i) => <tr key={i}>{t.columns.map((c) => <td key={c}>{r[c] ?? "–"}</td>)}</tr>)}</tbody></table></div></div>))}</>)}
       <h3>İlerleme</h3>
       <div className="scroll"><table><thead><tr><th>Kod</th><th>Sınıf</th><th>Yaş</th><th>Gün</th><th>İlerleme</th></tr></thead><tbody>
-        {prog.map((p) => <tr key={p.school_no}><td>{p.school_no}</td><td>{p.grade}</td><td>{p.age}</td><td>{p.completed_days}/20</td>
+        {prog.map((p) => <tr key={p.school_no}><td>{p.school_no}</td><td>{gl(p.grade)}</td><td>{p.age}</td><td>{p.completed_days}/21</td>
           <td style={{ minWidth: 120 }}><div className="bar"><i style={{ width: p.progress_pct + "%" }} /></div></td></tr>)}</tbody></table></div>
+      <h3>Okul numarası bazında tamamlanma ve belgeler</h3>
+      <p className="mute">a, b ve c kodlarının üçü de 21 günü bitirince öğrenci tamamlama belgesi alabilir.</p>
+      <div className="scroll"><table><thead><tr><th>Okul no</th><th>Sınıf</th><th>Yaş</th><th>a (Sabah)</th><th>b (Öğle)</th><th>c (Akşam)</th><th>Belge</th></tr></thead><tbody>
+        {stu.map((s) => <tr key={s.student_no}><td>{s.student_no}</td><td>{gl(s.grade)}</td><td>{s.age}</td>
+          {["a", "b", "c"].map((x) => <td key={x}>{s[x]}/21</td>)}
+          <td>{s.certificate ? <button className="btn sm" onClick={() => setCv(s.certificate)}>{s.certificate.full_name} - belgeyi gör</button> : s.eligible ? "Hak kazandı, henüz almadı" : "–"}</td></tr>)}</tbody></table></div>
+      {cv && <div><div className="cert" dangerouslySetInnerHTML={{ __html: certificateSVG(fromRecord(cv), assets) }} />
+        <button className="btn sm" onClick={() => downloadPdf(fromRecord(cv))}>PDF indir</button>
+        <button className="btn sm alt" onClick={() => downloadPng(fromRecord(cv))}>PNG indir</button>
+        <button className="btn sm alt" onClick={() => setCv(null)}>Kapat</button></div>}
       <h3>Kayıtlar</h3>
       <div className="filters">
         <input type="text" placeholder="Kod (1453 veya 1453a)" maxLength={5} value={f.school_no} onChange={set("school_no")} />
-        <select value={f.day} onChange={set("day")}><option value="">Tüm günler</option>{[...Array(20)].map((_, i) => <option key={i} value={i + 1}>Gün {i + 1}</option>)}</select>
+        <select value={f.day} onChange={set("day")}><option value="">Tüm günler</option>{[...Array(21)].map((_, i) => <option key={i} value={i + 1}>Gün {i + 1}</option>)}</select>
         <input type="number" placeholder="Min doluluk %" value={f.min_fill} onChange={set("min_fill")} />
         <input type="number" placeholder="Max doluluk %" value={f.max_fill} onChange={set("max_fill")} />
-        <select value={f.grade} onChange={set("grade")}><option value="">Tüm sınıflar</option>{[9, 10, 11, 12].map((g) => <option key={g} value={g}>{g}. sınıf</option>)}</select>
-        <select value={f.phase} onChange={set("phase")}><option value="">Tüm aşamalar</option><option value="collect">Veri (1-10)</option><option value="feedback">Geri bildirim (11-20)</option></select>
+        <select value={f.grade} onChange={set("grade")}><option value="">Tüm sınıflar</option>{[9, 10, 11, 12].map((g) => <option key={g} value={g}>{g}. sınıf</option>)}<option value="0">Diğer</option></select>
+        <select value={f.phase} onChange={set("phase")}><option value="">Tüm aşamalar</option><option value="collect">Veri (1-14)</option><option value="feedback">Geri bildirim (15-21)</option></select>
         <select value={f.slot} onChange={set("slot")}><option value="">Tüm harfler</option><option value="a">a</option><option value="b">b</option><option value="c">c</option></select></div>
       <p className="mute">Duygu hücreleri: gerçek puan / yapay zekâ tahmini (parantez: katılımcı geri bildirimi, −2 çok düşük … +2 çok yüksek)</p>
       <div className="scroll"><table><thead><tr><th>Çizim</th><th>Kod</th><th>Sınıf</th><th>Yaş</th><th>Aşama</th><th>Gün</th><th>Süre</th><th>Doluluk %</th><th>Boşluk %</th><th>Renkler</th><th>Doğruluk (1-9)</th>
         {EMO.map(([k, l]) => <th key={k}>{l}</th>)}</tr></thead><tbody>
-        {rows.map((r) => <tr key={r.entry_id}><td><img src={imgUrl(r.entry_id)} alt="çizim" /></td><td>{r.school_no}</td><td>{r.grade}</td><td>{r.age}</td><td>{r.phase === "collect" ? "Veri" : "Geri bildirim"}</td><td>{r.day}</td><td>{r.duration_sec}s</td>
+        {rows.map((r) => <tr key={r.entry_id}><td><img src={imgUrl(r.entry_id)} alt="çizim" /></td><td>{r.school_no}</td><td>{gl(r.grade)}</td><td>{r.age}</td><td>{r.phase === "collect" ? "Veri" : "Geri bildirim"}</td><td>{r.day}</td><td>{r.duration_sec}s</td>
           <td>{r.fill_pct}</td><td>{r.empty_pct}</td><td title={JSON.stringify(r.color_ratios)}>{r.dominant_colors}</td><td>{r.fb_overall ?? "–"}</td>
           {EMO.map(([k]) => <td key={k}>{r[k] ?? "–"} / {r["ai_" + k] ?? "–"}{r["fb_" + k] != null && ` (${r["fb_" + k] > 0 ? "+" : ""}${r["fb_" + k]})`}</td>)}</tr>)}</tbody></table></div></div>);
 }
